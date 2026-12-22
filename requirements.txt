@@ -1,0 +1,14 @@
+langgraph 
+langchain
+langchain-deepseek
+langchain-community
+langchain-core
+langgraph-checkpoint-postgres
+asyncpg
+
+tavily-python
+fastapi
+uvicorn[standard]
+
+python-dotenv
+psycopg[binary]

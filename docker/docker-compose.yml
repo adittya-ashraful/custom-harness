@@ -1,0 +1,115 @@
+# Distributed Harness Agent Server deployment
+# Same Docker image powers both API Server containers and Queue Worker containers.
+#
+# Start & scale independently:
+#   docker compose -f docker/docker-compose.yml up --build --scale api=2 --scale worker=3
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-harness}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-harness_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-harness}
+    ports:
+      - "5432:5432"
+    volumes:
+      - harness_pgdata:/var/lib/postgresql/data
+      - ../migrations/001_agent_server_queue.sql:/docker-entrypoint-initdb.d/001_agent_server_queue.sql:ro
+      - ../migrations/002_agent_subtasks.sql:/docker-entrypoint-initdb.d/002_agent_subtasks.sql:ro
+      - ../migrations/003_mcp_and_server_upgrades.sql:/docker-entrypoint-initdb.d/003_mcp_and_server_upgrades.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-harness} -d ${POSTGRES_DB:-harness}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    image: harness-agent-server:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: ["uvicorn", "harness.agent_server.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - ../.env
+    environment:
+      AGENT_SERVER_BACKEND: postgres_redis
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://harness:harness_dev@postgres:5432/harness}
+      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379/0}
+      RESUMABLE_STREAM_TTL_SECONDS: ${RESUMABLE_STREAM_TTL_SECONDS:-120}
+      DEFAULT_DURABILITY: ${DEFAULT_DURABILITY:-async}
+      HARNESS_AUTH_MODE: ${HARNESS_AUTH_MODE:-auto}
+      HARNESS_API_KEYS: ${HARNESS_API_KEYS:-}
+      HARNESS_ADMIN_API_KEYS: ${HARNESS_ADMIN_API_KEYS:-}
+      MCP_ALLOW_HTTP_STDIO: ${MCP_ALLOW_HTTP_STDIO:-false}
+      MCP_ALLOW_PRIVATE_URLS: ${MCP_ALLOW_PRIVATE_URLS:-false}
+      MCP_HEADLESS: ${MCP_HEADLESS:-true}
+      LOG_JSON: ${LOG_JSON:-true}
+    ports:
+      - "${API_PORT_RANGE:-8000-8010}:8000"
+    stop_grace_period: 40s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  worker:
+    image: harness-agent-server:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: ["python", "-m", "harness.agent_server.worker"]
+    env_file:
+      - ../.env
+    environment:
+      AGENT_SERVER_BACKEND: postgres_redis
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://harness:harness_dev@postgres:5432/harness}
+      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379/0}
+      DB_URL: ${DB_URL:-}
+      N_JOBS_PER_WORKER: ${N_JOBS_PER_WORKER:-10}
+      MAX_SUBAGENTS_PER_RUN: ${MAX_SUBAGENTS_PER_RUN:-5}
+      QUEUE_LEASE_TTL_S: ${QUEUE_LEASE_TTL_S:-30}
+      QUEUE_POLL_INTERVAL_S: ${QUEUE_POLL_INTERVAL_S:-2}
+      SUBTASK_LEASE_TTL_S: ${SUBTASK_LEASE_TTL_S:-30}
+      SUBTASK_HEARTBEAT_INTERVAL_S: ${SUBTASK_HEARTBEAT_INTERVAL_S:-8}
+      SUBTASK_RECOVERY_INTERVAL_S: ${SUBTASK_RECOVERY_INTERVAL_S:-5}
+      SUBTASK_MAX_ATTEMPTS: ${SUBTASK_MAX_ATTEMPTS:-3}
+      RESUMABLE_STREAM_TTL_SECONDS: ${RESUMABLE_STREAM_TTL_SECONDS:-120}
+      WORKER_SHUTDOWN_GRACE_S: ${WORKER_SHUTDOWN_GRACE_S:-30}
+      RUN_TIMEOUT_S: ${RUN_TIMEOUT_S:-900}
+      DEFAULT_DURABILITY: ${DEFAULT_DURABILITY:-async}
+      MCP_HEADLESS: ${MCP_HEADLESS:-true}
+      LOG_JSON: ${LOG_JSON:-true}
+    stop_grace_period: 40s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import os, pathlib; assert pathlib.Path(\"/proc/1/cmdline\").exists()'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  harness_pgdata:

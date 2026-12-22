@@ -1,0 +1,51 @@
+[project]
+name = "harness"
+version = "0.1.0"
+description = "Custom AI Harness"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "asyncpg>=0.32.0",
+    "cryptography>=42.0.0",
+    "fastapi>=0.142.2",
+    "langchain[mcp]>=1.4.3",
+    "langchain-community>=0.4.2",
+    "langchain-core>=1.6.6",
+    "langchain-deepseek>=1.1.1",
+    "langgraph>=1.2.12",
+    "langgraph-checkpoint-postgres>=3.1.2",
+    "psycopg[binary]>=3.3.6",
+    "pydantic-settings>=2.0.0",
+    "python-dotenv>=1.2.4",
+    "redis>=5.2.0",
+    "sqlalchemy[asyncio]>=2.0.0",
+    "sqlglot>=30.0.0",
+    "sse-starlette>=2.0.0",
+    "tavily-python>=0.8.4",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.scripts]
+harness = "harness.main:main"
+harness-api = "harness.agent_server.app:main"
+harness-worker = "harness.agent_server.worker:main"
+harness-migrate = "harness.agent_server.migrate:main"
+
+[tool.uv.build-backend]
+module-name = "harness"
+module-root = "src"
+
+[build-system]
+requires = ["uv_build>=0.12.19,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
